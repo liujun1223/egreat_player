@@ -42,7 +42,6 @@ class EgreatPlayerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         """初始化配置流程!"""
-        self._detected_port: str | None = None
         self._ssdp_host: str | None = None
         self._discovery_info: dict | None = None
 
@@ -50,23 +49,8 @@ class EgreatPlayerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Handle the initial step."""
-        # 处理初始的步骤
-        # 让用户选择自动识别还是手动选择
-        if user_input is not None:
-            # 自动扫描
-            if user_input.get("auto_detect"):
-                return await self.async_step_auto_detect()
-            # 手动选择
-            return await self.async_step_manual()
-
-        return self.async_show_form(
-            step_id="user",
-            data_schema=vol.Schema(
-                {
-                    vol.Required("auto_detect", default=True): bool,
-                }
-            ),
-        )
+        # 只测试用户明确选择的串口，避免向其他设备的串口写入数据
+        return await self.async_step_manual(user_input)
 
     async def async_step_ssdp(
         self, discovery_info: _SsdpServiceInfo
@@ -128,97 +112,6 @@ class EgreatPlayerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             data_schema=vol.Schema({vol.Required(CONF_PORT): vol.In(candidates)}),
             errors=errors,
             description_placeholders={"name": self._build_title(self._discovery_info)},
-        )
-
-    async def async_step_auto_detect(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """自动识别串口并尝试发送状态查询指令验证亿格瑞播放器。."""
-
-        # 获取所有串口
-        ports = await self.hass.async_add_executor_job(serial.tools.list_ports.comports)
-        _LOGGER.info("Available ports: %s", [p.device for p in ports])
-
-        # 没有发现串口
-        if not ports:
-            _LOGGER.debug("No Serial Ports Found")
-            return await self.async_step_manual()
-
-        test_ports = [
-            port.device for port in ports if self._is_likely_serial_device(port)
-        ]
-        _LOGGER.info("Candidate ports: %s", test_ports)
-
-        # 没有可测试的设备
-        if not test_ports:
-            return await self.async_step_manual()
-
-        # 查找设备成功
-        for port in test_ports:
-            _LOGGER.debug("Testing port: %s", port)
-            try:
-                valid = await self._test_port(port)
-            except Exception:
-                _LOGGER.exception("Failed testing %s", port)
-                continue
-            if not valid:
-                continue
-            _LOGGER.info("Found Egreat Player on port: %s", port)
-
-            # 保存端口，进入填写IP步骤
-            self._detected_port = port
-            return await self.async_step_host()
-
-        _LOGGER.debug("Auto detection failed")
-
-        # 自动扫描失败，进入手动模式
-        return await self.async_step_manual()
-
-    async def async_step_host(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """自动识别串口成功后,让用户填写设备IP以获取设备信息!"""
-        errors = {}
-
-        if user_input is not None:
-            host = user_input.get(CONF_HOST, "").strip()
-            # 如果填写了IP，验证能否连接到26047端口
-            if host:
-                device_info = await self.hass.async_add_executor_job(
-                    self._test_tcp, host
-                )
-                if not device_info:
-                    errors["base"] = "cannot_connect_tcp"
-                else:
-                    await self.async_set_unique_id(self._detected_port)
-                    self._abort_if_unique_id_configured()
-                    return self.async_create_entry(
-                        title=self._build_title(device_info),
-                        data={
-                            CONF_PORT: self._detected_port,
-                            CONF_BAUDRATE: DEFAULT_BAUDRATE,
-                            CONF_HOST: host,
-                        },
-                    )
-            else:
-                # 没有填写IP，直接完成
-                await self.async_set_unique_id(self._detected_port)
-                self._abort_if_unique_id_configured()
-                return self.async_create_entry(
-                    title="k5",
-                    data={
-                        CONF_PORT: self._detected_port,
-                        CONF_BAUDRATE: DEFAULT_BAUDRATE,
-                        CONF_HOST: "",
-                    },
-                )
-
-        return self.async_show_form(
-            step_id="host",
-            data_schema=vol.Schema(
-                {vol.Optional(CONF_HOST, description={"suggested_value": ""}): str}
-            ),
-            errors=errors,
         )
 
     def _build_title(self, data: dict) -> str:
